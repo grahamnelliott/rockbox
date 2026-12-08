@@ -64,6 +64,14 @@
 
 #define ATA_TRANSFER_TIMEOUT 2000000 /* 2 seconds */
 
+/* A device without the ATA power management feature set cannot be sent to
+ * standby, so nothing tells us when it has really finished with the data
+ * it was given. This covers the common PATA<->SD/CF adapters, whose flash
+ * media may still be committing data internally after FLUSH CACHE has
+ * been acknowledged. Keep such a device powered for this long after a
+ * flush before cutting its supply, as the main ATA driver does. */
+#define ATA_POWER_OFF_TIMEOUT (2 * HZ)
+
 /** static, private data **/
 static uint8_t ceata_taskfile[16] STORAGE_ALIGN_ATTR;
 static bool ceata;
@@ -72,6 +80,8 @@ static struct semaphore ata_wakeup;
 static long ata_last_activity_value = -1;
 static long ata_sleep_timeout = 7 * HZ;
 static bool ata_powered;
+static bool ata_dirty; /* written to since its power was last cut */
+static unsigned int ata_activity; /* counts every use of the device */
 static struct semaphore mmc_wakeup;
 static struct semaphore mmc_comp_wakeup;
 #ifdef HAVE_ATA_DMA
@@ -564,6 +574,7 @@ static int ata_identify(uint16_t* buf)
 static void ata_set_active(void)
 {
     ata_last_activity_value = current_tick;
+    ata_activity++;
 }
 
 bool ata_disk_is_active(void)
@@ -786,6 +797,7 @@ static void ata_power_down(void)
     PCON(11) &= ~0xf;
     ide_power_enable(false);
     ata_powered = false;
+    ata_dirty = false;
 }
 
 static int ata_rw_chunk_internal(uint64_t sector, uint32_t cnt, void* buffer, bool write)
@@ -917,6 +929,8 @@ static int ata_transfer_sectors(uint64_t sector, int count, void* buffer, int wr
     if (sector + count > total_sectors)
         RET_ERR(0);
     ata_set_active();
+    if (write)
+        ata_dirty = true;
     if (ata_dma && write)
         commit_dcache();
     else if (ata_dma)
@@ -1154,10 +1168,27 @@ void ata_sleepnow(void)
                 yield();
             PWRCON(0) |= (1 << 5);
         }
+    } else if (canflush && ata_dirty) {
+        /* The device took the flush but has no standby command to confirm
+         * that it is done. Give it time to settle before its power goes.
+         * It stays usable meanwhile: if anything touches it, leave it on
+         * and let the next idle period start over. */
+        unsigned int activity = ata_activity;
+
+        logf("ata POWEROFF DELAY %ld", current_tick);
+
+        mutex_unlock(&ata_mutex);
+        sleep(ATA_POWER_OFF_TIMEOUT);
+        mutex_lock(&ata_mutex);
+
+        if (!ata_powered || ata_activity != activity) {
+            mutex_unlock(&ata_mutex);
+            return;
+        }
     }
 
     if (ceata || ata_disk_can_sleep() || canflush)
-        ata_power_down(); // XXX add a powerdown delay similar to main ATA driver?
+        ata_power_down();
 
     mutex_unlock(&ata_mutex);
 }
@@ -1180,6 +1211,7 @@ int ata_init(void)
     semaphore_init(&mmc_comp_wakeup, 1, 0);
     ceata = PDAT(11) & BIT(1);
     ata_powered = false;
+    ata_dirty = false;
     total_sectors = 0;
 
     /* get identify_info */
