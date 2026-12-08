@@ -1,0 +1,116 @@
+# Fork-only: builds iPod Classic (ipod6g) firmware from this branch with
+# Rockbox's own cross toolchain (tools/rockboxdev.sh), so the result can be
+# installed. Not meant for upstream.
+#
+# Three zips come out of a run, each to be unpacked onto the iPod's disk:
+#
+#   rockbox-ipod6g-iflash        both patches, ordinary build for daily use
+#   rockbox-ipod6g-test-B-fixed  both patches, plus the test plugins
+#   rockbox-ipod6g-test-A-stock  the storage driver as upstream has it, plus
+#                                the test plugins, for the "before" run of
+#                                Plugins > Applications > test_disk >
+#                                Power cycle
+name: iPod Classic firmware
+
+on:
+  push:
+    branches: [ipod6g-iflash]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipod6g-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+
+      - name: Install host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git perl curl ca-certificates patch texinfo \
+            flex bison autoconf automake libtool-bin bzip2 xz-utils zip unzip
+
+      - name: Restore the toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/rbdev
+          key: rbdev-arm-${{ runner.os }}-${{ hashFiles('tools/rockboxdev.sh', 'tools/toolchain-patches/**') }}
+
+      - name: Build Rockbox's ARM toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          RBDEV_TARGET=a \
+          RBDEV_PREFIX="$HOME/rbdev" \
+          RBDEV_DOWNLOAD="$RUNNER_TEMP/rbdev-dl" \
+          RBDEV_BUILD="$RUNNER_TEMP/rbdev-build" \
+          MAKEFLAGS="-j$(nproc)" \
+            tools/rockboxdev.sh
+          "$HOME/rbdev/bin/arm-elf-eabi-gcc" --version
+
+      - name: Put the toolchain on PATH
+        run: |
+          echo "$HOME/rbdev/bin" >> "$GITHUB_PATH"
+          "$HOME/rbdev/bin/arm-elf-eabi-gcc" --version | head -1
+
+      - name: Firmware, both patches
+        run: |
+          mkdir build-fw && cd build-fw
+          ../tools/configure --target=ipod6g --type=N
+          make -j"$(nproc)"
+          make zip
+          mkdir ../out && cp rockbox.zip ../out/rockbox-ipod6g-iflash.zip
+
+      - name: Test build B, both patches
+        run: |
+          mkdir build-b && cd build-b
+          ../tools/configure --target=ipod6g --type=AT
+          make -j"$(nproc)"
+          make zip
+          cp rockbox.zip ../out/rockbox-ipod6g-test-B-fixed.zip
+
+      - name: Test build A, upstream storage driver
+        run: |
+          fix=$(git log -1 --format=%H --grep='let a flushed adapter settle')
+          test -n "$fix"
+          git revert --no-commit "$fix"
+          git diff --cached --stat
+          mkdir build-a && cd build-a
+          ../tools/configure --target=ipod6g --type=AT
+          make -j"$(nproc)"
+          make zip
+          cp rockbox.zip ../out/rockbox-ipod6g-test-A-stock.zip
+          cd .. && git revert --abort || git reset --hard HEAD
+
+      - name: Record what was built
+        run: |
+          {
+            echo "commit: $(git rev-parse HEAD)"
+            echo "compiler: $(arm-elf-eabi-gcc --version | head -1)"
+            sha256sum out/*.zip
+          } | tee out/BUILD-INFO.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rockbox-ipod6g-iflash
+          path: |
+            out/rockbox-ipod6g-iflash.zip
+            out/BUILD-INFO.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rockbox-ipod6g-test-builds
+          path: |
+            out/rockbox-ipod6g-test-A-stock.zip
+            out/rockbox-ipod6g-test-B-fixed.zip
+            out/BUILD-INFO.txt
