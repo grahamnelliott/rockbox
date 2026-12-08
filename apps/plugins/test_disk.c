@@ -34,6 +34,17 @@
 #endif
 #define TEST_TIME 10 /* in seconds */
 
+/* The power cycle test needs a drive that is powered down when idle, and
+   a driver that takes a spindown time of zero to mean "at once". So far
+   that is the iPod Classic; the main ATA driver never sleeps at zero. */
+#if defined(IPOD_6G) && !defined(SIMULATOR)
+#define HAVE_POWERCYCLE_TEST
+#endif
+#define PC_FILES   8            /* files kept and verified */
+#define PC_SIZE    (192*1024)   /* largest of them */
+#define PC_CYCLES  500          /* then stop */
+#define PC_WAIT    (4*HZ)       /* for the drive to be put to sleep */
+
 static unsigned char* audiobuf;
 static size_t audiobuflen;
 
@@ -295,6 +306,155 @@ error:
     return false;
 }
 
+#ifdef HAVE_POWERCYCLE_TEST
+/* Name, seed and size of the file written in a given cycle. */
+static void pc_name(char *buf, size_t size, int slot)
+{
+    rb->snprintf(buf, size, "%s/powercycle%d.tmp", testbasedir, slot);
+}
+
+static int pc_size(int cycle)
+{
+    /* 64KB..PC_SIZE, never a whole number of sectors */
+    return 64*1024 + (cycle * 7919) % (PC_SIZE - 64*1024) + 1;
+}
+
+/* Check the file a cycle left behind. Returns false if it is damaged. */
+static bool pc_verify(int cycle, char *why, size_t whysize)
+{
+    char name[MAX_PATH];
+    int size = pc_size(cycle);
+    int fd, ret;
+
+    pc_name(name, sizeof name, cycle % PC_FILES);
+    fd = rb->open(name, O_RDONLY);
+    if (fd < 0)
+    {
+        rb->snprintf(why, whysize, "open() failed: %d", fd);
+        return false;
+    }
+    if (rb->ffilesize(fd) != size)
+    {
+        rb->snprintf(why, whysize, "size %ld, not %d",
+                     (long)rb->ffilesize(fd), size);
+        rb->close(fd);
+        return false;
+    }
+    ret = rb->read(fd, audiobuf, size);
+    rb->close(fd);
+    if (ret != size)
+    {
+        rb->snprintf(why, whysize, "read() failed: %d/%d", ret, size);
+        return false;
+    }
+    frnd_buffer = FRND_SEED + cycle;
+    if (!mem_cmp_frnd(audiobuf, size))
+    {
+        rb->snprintf(why, whysize, "contents differ");
+        return false;
+    }
+    return true;
+}
+
+/* Write a file, let the drive be put to sleep and powered down, then read
+   back that file and the ones before it. A drive (or a flash adapter and
+   its card) that loses data when its power is removed too soon after a
+   write shows up here as damaged or missing files.
+
+   The spindown time is set to zero for the test, so the drive is put to
+   sleep at the storage thread's first look after each access: anywhere
+   up to half a second after the write, differently every cycle. */
+static bool test_powercycle(void)
+{
+    char text_buf[64], why[40], name[MAX_PATH];
+    int cycle = 0, errors = 0, first, i, fd, ret, size;
+    bool reported[PC_FILES];
+    bool stop = false;
+
+    if (audiobuflen < PC_SIZE)
+    {
+        rb->splash(HZ*2, "Not enough memory");
+        return false;
+    }
+
+    log_init();
+    log_text("test_disk POWER CYCLE", true);
+    log_text(disks[disk], true);
+    log_text("----------------------", true);
+    log_text("Any button stops the test", true);
+
+    rb->memset(reported, 0, sizeof reported);
+    rb->storage_spindown(0);
+
+    while (cycle < PC_CYCLES && !stop)
+    {
+        size = pc_size(cycle);
+        pc_name(name, sizeof name, cycle % PC_FILES);
+        frnd_buffer = FRND_SEED + cycle;
+        mem_fill_frnd(audiobuf, size);
+
+        fd = rb->creat(name, 0666);
+        ret = fd < 0 ? fd : rb->write(fd, audiobuf, size);
+        if (fd >= 0)
+            rb->close(fd);
+        reported[cycle % PC_FILES] = false;
+        if (ret != size)
+        {
+            rb->snprintf(text_buf, sizeof text_buf,
+                         "Cycle %d: write failed: %d", cycle + 1, ret);
+            log_text(text_buf, true);
+            reported[cycle % PC_FILES] = true;
+            errors++;
+        }
+
+        /* A different point in the storage thread's half second each
+           cycle, then long enough for the drive to be powered down. */
+        rb->sleep(cycle * 7 % (HZ/2));
+        if (rb->button_get_w_tmo(PC_WAIT) != BUTTON_NONE)
+            stop = true;
+
+        /* This powers the drive up again. */
+        first = MAX(0, cycle - PC_FILES + 1);
+        for (i = first; i <= cycle; i++)
+        {
+            /* each damaged file counts once */
+            if (reported[i % PC_FILES])
+                continue;
+            if (!pc_verify(i, why, sizeof why))
+            {
+                reported[i % PC_FILES] = true;
+                rb->snprintf(text_buf, sizeof text_buf,
+                             "Cycle %d: file of cycle %d: %s",
+                             cycle + 1, i + 1, why);
+                log_text(text_buf, true);
+                errors++;
+            }
+        }
+
+        cycle++;
+        rb->snprintf(text_buf, sizeof text_buf, "%d cycles, %d bad files",
+                     cycle, errors);
+        log_text(text_buf, false);
+    }
+
+    rb->storage_spindown(rb->global_settings->disk_spindown);
+
+    log_text(text_buf, true);
+    log_text(errors ? "Test FAILED." : "Test passed.", true);
+    log_close();
+
+    for (i = 0; i < PC_FILES; i++)
+    {
+        pc_name(name, sizeof name, i);
+        rb->remove(name);
+    }
+    rb->button_clear_queue();
+    rb->button_get(true);
+
+    return false;
+}
+#endif /* HAVE_POWERCYCLE_TEST */
+
 static bool file_speed(int chunksize, bool align)
 {
     unsigned char text_buf[64];
@@ -531,13 +691,30 @@ static bool test_speed(void)
 /* this is the plugin entry point */
 enum plugin_status plugin_start(const void* parameter)
 {
-#ifdef HAVE_MULTIVOLUME
-    MENUITEM_STRINGLIST(menu, "Test Disk", NULL,
-                        "Disk speed", "Write & verify", "Select disk");
-#else
-    MENUITEM_STRINGLIST(menu, "Test Disk", NULL,
-                        "Disk speed", "Write & verify");
+    /* The entries the build has, in menu order. */
+    enum {
+        ITEM_SPEED,
+        ITEM_VERIFY,
+#ifdef HAVE_POWERCYCLE_TEST
+        ITEM_POWERCYCLE,
 #endif
+#ifdef HAVE_MULTIVOLUME
+        ITEM_SELECT,
+#endif
+    };
+#ifdef HAVE_POWERCYCLE_TEST
+#define POWERCYCLE_ENTRY , "Power cycle"
+#else
+#define POWERCYCLE_ENTRY
+#endif
+#ifdef HAVE_MULTIVOLUME
+#define SELECT_ENTRY , "Select disk"
+#else
+#define SELECT_ENTRY
+#endif
+    MENUITEM_STRINGLIST(menu, "Test Disk", NULL,
+                        "Disk speed", "Write & verify"
+                        POWERCYCLE_ENTRY SELECT_ENTRY);
     int selected=0;
     bool quit = false;
 
@@ -569,14 +746,19 @@ enum plugin_status plugin_start(const void* parameter)
     {
         switch(rb->do_menu(&menu, &selected, NULL, false))
         {
-            case 0:
+            case ITEM_SPEED:
                 test_speed();
                 break;
-            case 1:
+            case ITEM_VERIFY:
                 test_fs();
                 break;
+#ifdef HAVE_POWERCYCLE_TEST
+            case ITEM_POWERCYCLE:
+                test_powercycle();
+                break;
+#endif
 #ifdef HAVE_MULTIVOLUME
-            case 2:
+            case ITEM_SELECT:
                 if (!select_disk())
                     quit = true;
                 break;
