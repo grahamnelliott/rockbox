@@ -296,7 +296,7 @@ bool usb_audio_get_active(void);
 void usb_set_skip_first_drive(bool skip);
 #endif
 
-#if !defined(SIMULATOR) && !defined(USB_NONE)
+#if (!defined(SIMULATOR) || defined(SIM_VIRTUAL_USB)) && !defined(USB_NONE)
 /* initialise the USB hardware, this is a one-time init and it should setup what
  * is necessary to do proper USB detection, and it should call usb_drv_startup()
  * to do the one-time initialisation of the USB driver */

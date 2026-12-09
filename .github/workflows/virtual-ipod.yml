@@ -1,0 +1,45 @@
+# Fork-only: builds the virtual iPod (the simulator with its real USB stack,
+# see utils/virtual-ipod/README.md) and runs the dock tests against it.
+# Not meant for upstream.
+name: Virtual iPod tests
+
+on:
+  push:
+    branches: [sim-virtual-usb]
+  pull_request:
+    paths:
+      - 'firmware/usb.c'
+      - 'firmware/usbstack/**'
+      - 'firmware/target/hosted/sdl/usb-*'
+      - 'utils/virtual-ipod/**'
+      - '.github/workflows/virtual-ipod.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: virtual-ipod-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo utils/virtual-ipod/vipod.sh deps
+      - name: Build the virtual iPod
+        run: utils/virtual-ipod/vipod.sh build
+      - name: Run the tests
+        run: utils/virtual-ipod/vipod.sh test
+      - name: Keep the iPod's log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: virtual-ipod-log
+          path: |
+            build-virtual-ipod/sim.log
+            build-virtual-ipod/make.log
+          if-no-files-found: ignore

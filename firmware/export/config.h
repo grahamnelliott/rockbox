@@ -433,6 +433,7 @@ Lyre prototype 1 */
 #define USBOTG_RK27XX   2700 /* Rockchip rk27xx */
 #define USBOTG_TNETV105 105  /* TI TNETV105 */
 #define USBOTG_ATJ213X  2130 /* CUSB2.0 core in ATJ213X */
+#define USBOTG_VIRTUAL  9999 /* simulator only: virtual controller served over USB/IP */
 
 /* Multiple cores */
 #define CPU 0
@@ -1146,6 +1147,9 @@ Lyre prototype 1 */
 #elif CONFIG_USBOTG == USBOTG_TNETV105
 #define USB_STATUS_BY_EVENT
 #define USB_DETECT_BY_REQUEST
+#elif CONFIG_USBOTG == USBOTG_VIRTUAL
+#define USB_STATUS_BY_EVENT
+#define USB_DETECT_BY_REQUEST
 #endif /* CONFIG_USB == */
 #endif /* HAVE_USBSTACK */
 
@@ -1423,7 +1427,8 @@ Lyre prototype 1 */
 # define INCLUDE_TIMEOUT_API
 #endif
 
-#if (!defined(SIMULATOR) && !defined(HAVE_HOSTFS) && !CONFIG_STORAGE_HAS(HOSTFS))
+#if (!defined(SIMULATOR) && !defined(HAVE_HOSTFS) && !CONFIG_STORAGE_HAS(HOSTFS)) \
+    || defined(SIM_VIRTUAL_USB)
 #define STORAGE_GET_INFO
 #endif
 
@@ -1441,7 +1446,7 @@ Lyre prototype 1 */
 /* Define the implemented USB transport classes */
 #if CONFIG_USBOTG == USBOTG_ISP1583
 #define USB_HAS_BULK
-#elif (CONFIG_USBOTG == USBOTG_DESIGNWARE)
+#elif (CONFIG_USBOTG == USBOTG_DESIGNWARE) || (CONFIG_USBOTG == USBOTG_VIRTUAL)
 #define USB_HAS_BULK
 #define USB_HAS_INTERRUPT
 #define USB_HAS_ISOCHRONOUS
@@ -1485,7 +1490,7 @@ Lyre prototype 1 */
 
 #else /* BOOTLOADER */
 
-#if (CONFIG_PLATFORM & PLATFORM_NATIVE)
+#if (CONFIG_PLATFORM & PLATFORM_NATIVE) || (CONFIG_USBOTG == USBOTG_VIRTUAL)
 #ifdef USB_HAS_BULK
 //#define USB_ENABLE_SERIAL
 #define USB_ENABLE_STORAGE

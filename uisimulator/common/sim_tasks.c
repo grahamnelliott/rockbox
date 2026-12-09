@@ -170,6 +170,13 @@ void sim_trigger_lo(bool inserted)
 }
 #endif
 
+#ifdef SIM_VIRTUAL_USB
+/* The real usb.c runs; the cable is a USB/IP client (usb-drv-usbip.c). */
+void sim_trigger_usb(bool inserted)
+{
+    (void)inserted;
+}
+#else
 static bool is_usb_inserted;
 void sim_trigger_usb(bool inserted)
 {
@@ -224,6 +231,7 @@ void usb_wait_for_disconnect(struct event_queue *q)
             return;
     }
 }
+#endif /* SIM_VIRTUAL_USB */
 
 static bool is_ext_inserted;
 
