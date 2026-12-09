@@ -189,7 +189,7 @@ bool spdif_powered(void)
 }
 #endif
 
-#ifdef HAVE_USB_POWER
+#if defined(HAVE_USB_POWER) && !defined(SIM_VIRTUAL_USB)
 bool usb_powered_only(void)
 {
     return false;

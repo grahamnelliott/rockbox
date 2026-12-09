@@ -75,7 +75,7 @@
 
 bool do_screendump_instead_of_usb = false;
 
-#if !defined(SIMULATOR) && !defined(USB_NONE)
+#if (!defined(SIMULATOR) || defined(SIM_VIRTUAL_USB)) && !defined(USB_NONE)
 /* We assume that the USB cable is extracted */
 static int usb_state = USB_EXTRACTED;
 #if CONFIG_STORAGE_HAS(MMC) && defined(USB_FULL_INIT) && !defined(HAVE_USBSTACK)
@@ -268,6 +268,19 @@ static inline void usb_configure_drivers(int for_state)
     }
 }
 
+#ifdef SIM_VIRTUAL_USB
+/* The simulator has no block device: the target code turns its host
+ * directory into a disk image for the host and back again. */
+void sim_usb_storage_begin(void);
+void sim_usb_storage_end(void);
+static inline void usb_slave_mode(bool on)
+{
+    if(on)
+        sim_usb_storage_begin();
+    else
+        sim_usb_storage_end();
+}
+#else
 static inline void usb_slave_mode(bool on)
 {
     int rc;
@@ -284,6 +297,7 @@ static inline void usb_slave_mode(bool on)
             panicf("mount: %d",rc);
     }
 }
+#endif /* SIM_VIRTUAL_USB */
 
 void usb_signal_transfer_completion(
     struct usb_transfer_completion_event_data* event_data)

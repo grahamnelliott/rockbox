@@ -170,7 +170,12 @@ static inline void storage_sleep(void) {};
         #define storage_spinup_time() 0
         #define storage_get_identify() (NULL) /* not actually called anywher */
 
-        #ifdef STORAGE_GET_INFO
+        #ifdef SIM_VIRTUAL_USB
+            /* served by the virtual USB target code (usb-sim.c) */
+            struct storage_info;
+            void sim_storage_get_info(struct storage_info *info);
+            #define storage_get_info(drive, info) sim_storage_get_info(info)
+        #elif defined(STORAGE_GET_INFO)
             #error storage_get_info not implemented
         #endif
         #ifdef HAVE_HOTSWAP

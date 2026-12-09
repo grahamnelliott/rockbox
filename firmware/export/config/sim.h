@@ -45,6 +45,21 @@
 #undef BATT_AVE_SAMPLES
 #define BATT_AVE_SAMPLES 1
 
+#if defined(SIM_VIRTUAL_USB) && defined(HAVE_USBSTACK)
+/* Virtual iPod: keep the target's USB stack and class drivers, and put a
+ * virtual device controller under them that a host reaches over USB/IP
+ * (firmware/target/hosted/sdl/usb-drv-usbip.c). */
+#undef CONFIG_USBOTG
+#define CONFIG_USBOTG USBOTG_VIRTUAL
+#undef USB_HANDLED_BY_OF
+#undef USB_NUM_ENDPOINTS
+#define USB_NUM_ENDPOINTS 6
+#undef USB_DEVBSS_ATTR
+#define USB_DEVBSS_ATTR
+#undef HAVE_BOOTLOADER_USB_MODE
+#undef HAVE_ATA_SMART
+#else
+#undef SIM_VIRTUAL_USB
 #undef CONFIG_USBOTG
 
 #undef USB_HANDLED_BY_OF
@@ -54,6 +69,7 @@
 #undef USB_PRODUCT_ID
 #undef USB_NUM_ENDPOINTS
 #undef HAVE_USB_HID_MOUSE
+#endif
 
 #undef HAVE_ADJUSTABLE_CPU_FREQ
 
@@ -74,7 +90,9 @@
 
 #undef HAVE_POWEROFF_WHILE_CHARGING
 
+#ifndef SIM_VIRTUAL_USB
 #undef INCLUDE_TIMEOUT_API
+#endif
 
 #undef IPOD_ACCESSORY_PROTOCOL
 

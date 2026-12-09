@@ -515,7 +515,7 @@ static void start_receiving_commands(void)
 #if defined(UNCACHED_ADDR) && CONFIG_CPU != AS3525
     cbw_buffer = (void *)UNCACHED_ADDR((unsigned int)(buffer+31) & 0xffffffe0);
 #else
-    cbw_buffer = (void *)((unsigned int)(buffer+31) & 0xffffffe0);
+    cbw_buffer = (void *)((uintptr_t)(buffer+31) & ~(uintptr_t)31);
 #endif
     tb.transfer_buffer = cbw_buffer + MAX_CBW_SIZE;
     commit_discard_dcache();
