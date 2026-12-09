@@ -13,6 +13,18 @@ ROOT=$(cd "$HERE/../.." && pwd)
 BUILD=${VIPOD_BUILD:-$ROOT/build-virtual-ipod}
 export DISPLAY=${VIPOD_DISPLAY:-:99}
 
+# Rockbox shuts down cleanly on SIGTERM, which takes a few seconds. Wait for
+# it, so the next start finds the USB port and the disk folder free.
+stop_sim() {
+    pkill -x rockboxui 2>/dev/null || return 0
+    for i in $(seq 1 100); do
+        pgrep -x rockboxui >/dev/null || return 0
+        sleep 0.1
+    done
+    pkill -9 -x rockboxui 2>/dev/null || true
+    sleep 0.3
+}
+
 case "$1" in
 deps)
     apt-get update
@@ -34,7 +46,7 @@ build)
 start)
     pgrep -x Xvfb >/dev/null || (nohup Xvfb "$DISPLAY" -screen 0 800x600x24 >/dev/null 2>&1 &)
     sleep 0.5
-    pkill -x rockboxui 2>/dev/null && sleep 0.3 || true
+    stop_sim
     cd "$BUILD"
     export SDL_AUDIODRIVER=dummy
     export RB_USBIP_DEBUG=${RB_USBIP_DEBUG-1}
@@ -50,11 +62,15 @@ start)
         grep -q "virtual USB port" "$BUILD/sim.log" 2>/dev/null && break
         sleep 0.25
     done
-    grep -q "virtual USB port" "$BUILD/sim.log" || { echo "the virtual iPod did not start"; exit 1; }
+    grep -q "virtual USB port" "$BUILD/sim.log" || {
+        echo "the virtual iPod did not start; the end of its log:"
+        tail -20 "$BUILD/sim.log"
+        exit 1
+    }
     sleep 4   # let Rockbox reach its main menu
     ;;
 stop)
-    pkill -x rockboxui || true
+    stop_sim
     ;;
 test)
     cd "$HERE"

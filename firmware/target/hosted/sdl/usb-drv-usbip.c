@@ -753,7 +753,17 @@ static void *listen_thread(void *arg)
     sa.sin_family = AF_INET;
     sa.sin_port = htons(port ? atoi(port) : 3240);
     sa.sin_addr.s_addr = inet_addr(bind_addr ? bind_addr : "127.0.0.1");
-    if(bind(ls, (struct sockaddr *)&sa, sizeof(sa)) < 0 || listen(ls, 4) < 0) {
+    /* a simulator that is still shutting down may hold the port for a while */
+    bool bound = false;
+    for(int tries = 0; tries < 100 && !bound; tries++) {
+        bound = bind(ls, (struct sockaddr *)&sa, sizeof(sa)) == 0;
+        if(!bound) {
+            if(errno != EADDRINUSE)
+                break;
+            usleep(100000);
+        }
+    }
+    if(!bound || listen(ls, 4) < 0) {
         fprintf(stderr, "usbip: cannot listen on %s:%d: %s\n",
                 bind_addr ? bind_addr : "127.0.0.1", ntohs(sa.sin_port),
                 strerror(errno));
